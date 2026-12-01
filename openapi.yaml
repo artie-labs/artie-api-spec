@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   description: External API endpoints for Artie
   title: Artie API
-  version: v1.0.267
+  version: v1.0.269
 servers:
 - url: https://api.artie.com
 paths:
@@ -11296,6 +11296,14 @@ components:
           type:
           - "null"
           - boolean
+        enableTableMapCheck:
+          description: 'MySQL only: check each binlog rows event''s column count against
+            the reader''s schema history. When they differ, the reader rebuilds the
+            table''s history from the server if the server''s definition matches the
+            event, and otherwise stops the pipeline.'
+          type:
+          - "null"
+          - boolean
         maxConnIdleTimeSeconds:
           description: 'Postgres only: close pooled connections idle this many seconds,
             up to 86400. 0 uses the driver default.'
@@ -13044,6 +13052,11 @@ components:
       required:
       - slotName
       type: object
+    RouterConnectorEntryPoint:
+      enum:
+      - pipelines
+      - catalog
+      type: string
     RouterConnectorFetchPostgresPublicationsRequest:
       properties:
         connector:
@@ -13110,7 +13123,8 @@ components:
           $ref: '#/components/schemas/RouterConnectorConnectionRole'
           description: Whether the connector is being set up as a source or a destination.
             Only labels the connection-test event; the test itself is the same. Omit
-            if unknown.
+            if unknown. A type that can only be a source, or only a destination, gets
+            that role.
         dataPlaneName:
           description: The data plane to connect from. Empty uses the company's default
             data plane.
@@ -13128,6 +13142,11 @@ components:
           type:
           - "null"
           - string
+        entryPoint:
+          $ref: '#/components/schemas/RouterConnectorEntryPoint'
+          description: 'For the dashboard: where the connector form was opened, the
+            data catalog or pipelines. Only labels the connection-test event. Defaults
+            to pipelines.'
         environmentUUID:
           description: 'On create only: the environment for the new connector. Required
             for company-wide API keys and MCP grants; ignored for environment-bound
