@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   description: External API endpoints for Artie
   title: Artie API
-  version: v1.0.267
+  version: v1.0.268
 servers:
 - url: https://api.artie.com
 paths:
@@ -11293,6 +11293,14 @@ components:
         enableRelationMessageCaching:
           description: 'Postgres only: cache relation messages and skip the schema
             change check on each one.'
+          type:
+          - "null"
+          - boolean
+        enableTableMapCheck:
+          description: 'MySQL only: check each binlog rows event''s column count against
+            the reader''s schema history. When they differ, the reader rebuilds the
+            table''s history from the server if the server''s definition matches the
+            event, and otherwise stops the pipeline.'
           type:
           - "null"
           - boolean
