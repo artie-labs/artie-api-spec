@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   description: External API endpoints for Artie
   title: Artie API
-  version: v1.0.265
+  version: v1.0.267
 servers:
 - url: https://api.artie.com
 paths:
@@ -7878,6 +7878,12 @@ components:
           type:
           - "null"
           - string
+        disableParquetVectorization:
+          description: 'Iceberg destinations only: disable Parquet vectorized reading
+            for this table.'
+          type:
+          - "null"
+          - boolean
         dynamicTableTargetLag:
           description: How often the latest rows refresh, such as 1 minute (Snowflake
             TARGET_LAG, Databricks TRIGGER ON UPDATE interval); empty uses Transfer's
@@ -7930,6 +7936,13 @@ components:
           type:
           - "null"
           - integer
+        icebergPartitionSpec:
+          description: 'Iceberg destinations only: partition fields applied when Transfer
+            creates the table or while it is still empty. Changing it later does not
+            repartition existing data.'
+          items:
+            $ref: '#/components/schemas/PayloadsIcebergPartitionField'
+          type: array
         includeColumns:
           description: The only source columns to write to the destination. Can't
             be combined with excludeColumns.
@@ -8906,6 +8919,15 @@ components:
       - tables
       - specificDestCfg
       - advancedSettings
+      type: object
+    PayloadsIcebergPartitionField:
+      properties:
+        name:
+          type: string
+        sourceColumn:
+          type: string
+        transform:
+          type: string
       type: object
     PayloadsIngestionAPIKey:
       properties:
@@ -11499,6 +11521,32 @@ components:
           - v2
           - v3
           type: string
+        icebergJSONAsVariant:
+          description: 'Iceberg only: store JSON columns as v3 VARIANT instead of
+            strings. Requires native engine, format v3, and a non-S3 Tables catalog.'
+          type: boolean
+        icebergMetadataCompression:
+          description: 'Iceberg only: metadata compression codec (none, gzip, or zstd
+            on native engine).'
+          type: string
+        icebergParquetCompression:
+          description: 'Iceberg only: Parquet compression codec (zstd, snappy, gzip,
+            lz4, brotli, uncompressed).'
+          type: string
+        icebergParquetCompressionLevel:
+          description: 'Iceberg only: Parquet compression level.'
+          type:
+          - "null"
+          - integer
+        icebergTableProperties:
+          additionalProperties:
+            type: string
+          description: 'Iceberg only: additional Iceberg table properties applied
+            on table creation.'
+          type: object
+        icebergTargetFileSizeMB:
+          description: 'Iceberg only: target Parquet file size in MB (write.target-file-size-bytes).'
+          type: integer
         schema:
           description: Destination schema for every table when useSameSchemaAsSource
             is false.
@@ -11648,6 +11696,10 @@ components:
             by, an integer, DateTime or DateTime64 that grows with every insert. Leave
             empty for a ReplacingMergeTree with a version column.'
           type: string
+        disableParquetVectorization:
+          description: 'Iceberg only: disable vectorized Parquet reads during merges
+            for this table.'
+          type: boolean
         dynamicTableTargetLag:
           description: How often the latest rows refresh, such as 1 minute (Snowflake
             TARGET_LAG, Databricks TRIGGER ON UPDATE interval); empty uses Transfer's
@@ -11695,6 +11747,13 @@ components:
           type:
           - array
           - "null"
+        icebergPartitionSpec:
+          description: 'Iceberg only: partition transforms applied when Transfer creates
+            this table or while it is still empty. Changing it later does not repartition
+            existing data.'
+          items:
+            $ref: '#/components/schemas/PayloadsIcebergPartitionField'
+          type: array
         includeColumns:
           description: The only source columns to write to the destination. Can't
             be combined with excludeColumns.
