@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   description: External API endpoints for Artie
   title: Artie API
-  version: v1.0.267
+  version: v1.0.275
 servers:
 - url: https://api.artie.com
 paths:
@@ -1513,6 +1513,77 @@ paths:
         retrySemantics: safe
         title: Fetch tables for an unsaved connector
         triggerDescription: Use when you need to fetch tables for an unsaved connector.
+  /data-catalog/pii-columns:
+    get:
+      description: Returns the columns in the company's last catalog sync that a rule
+        flagged as personal data, most queried first, with how each is stored. A company
+        without a synced catalog gets available false and a message, not an error.
+      operationId: data_catalog_pii_columns
+      parameters:
+      - description: Only columns of this category. Every category if left out.
+        in: query
+        name: category
+        schema:
+          description: Only columns of this category. Every category if left out.
+          enum:
+          - email
+          - name
+          - ip_address
+          - credential
+          type: string
+      - description: How many columns to return, 100 if left out.
+        in: query
+        name: limit
+        schema:
+          description: How many columns to return, 100 if left out.
+          maximum: 200
+          minimum: 1
+          type:
+          - "null"
+          - integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouterDataCatalogPIIColumnsResponse'
+          description: OK
+        "400":
+          description: Bad Request
+        "500":
+          description: Internal Server Error
+      summary: List columns that look like personal data
+      tags:
+      - Data catalog
+      x-artie-mcp:
+        destructiveHint: false
+        exposure: exposed
+        idempotentHint: true
+        inputSensitivity: none
+        openWorldHint: false
+        operationId: data_catalog_pii_columns
+        outputSensitivity: none
+        readOnlyHint: true
+        requiredScopes:
+        - data_catalog:read
+        retrySemantics: safe
+        title: List columns that look like personal data
+        triggerDescription: 'Lists the columns in Artie''s data catalog (in the current
+          environment, if one is set) that look like personal data: emails, person
+          names, credentials and IP addresses, across every table, most queried first.
+          Each says how its values are stored in that table: hashed, encrypted or
+          excluded by the Artie pipeline writing it, plain, or unknown for tables
+          Artie doesn''t write. Use it for questions like where email is stored and
+          whether it''s protected, in one call. Flags come from rules on column names
+          and types, not from reading values, so say a flagged column may hold personal
+          data rather than that it does, unless keptRaw says someone confirmed it.
+          Columns someone marked not personal aren''t listed, and know that personal
+          data in an oddly named column isn''t listed. On tables Artie writes, only
+          the columns Artie writes are listed, so a column excluded before the last
+          sync isn''t, though the table may still hold its older values. Protection
+          covers only the listed table: hashing a warehouse copy leaves the source
+          as it was. The list is capped at limit, and total says when it was cut.
+          When available is false, the company''s catalog isn''t set up yet.'
   /data-catalog/search:
     post:
       description: Searches across the company's data catalog using full-text search.
@@ -1557,7 +1628,300 @@ paths:
           Results are capped at about 10 connectors and 10 matches of each kind per
           connector, so a missing table may simply have been cut off; narrow the query.
           The catalog can lag the source; for a live list of a connector's tables
-          use connector_fetch_tables.
+          use connector_fetch_tables. For a table's descriptions, owners and usage,
+          use data_catalog_table_search.
+  /data-catalog/tables:
+    get:
+      description: Returns the tables in the company's last catalog sync that match
+        every word of the query, best match first, with what people wrote about them
+        in Artie. A company without a synced catalog gets available false and a message,
+        not an error.
+      operationId: data_catalog_table_search
+      parameters:
+      - description: Words to match against table, schema and database names, descriptions,
+          glossary terms and column names. Every word must match. Empty lists the
+          most queried tables. At most 100 characters.
+        in: query
+        name: query
+        schema:
+          description: Words to match against table, schema and database names, descriptions,
+            glossary terms and column names. Every word must match. Empty lists the
+            most queried tables. At most 100 characters.
+          type: string
+      - description: How many tables to return, 20 if left out.
+        in: query
+        name: limit
+        schema:
+          description: How many tables to return, 20 if left out.
+          maximum: 50
+          minimum: 1
+          type:
+          - "null"
+          - integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouterDataCatalogTableSearchResponse'
+          description: OK
+        "400":
+          description: Bad Request
+        "500":
+          description: Internal Server Error
+      summary: Search the data catalog's tables
+      tags:
+      - Data catalog
+      x-artie-mcp:
+        destructiveHint: false
+        exposure: exposed
+        idempotentHint: true
+        inputSensitivity: none
+        openWorldHint: false
+        operationId: data_catalog_table_search
+        outputSensitivity: none
+        readOnlyHint: true
+        requiredScopes:
+        - data_catalog:read
+        retrySemantics: safe
+        title: Search the data catalog's tables
+        triggerDescription: Finds tables in Artie's data catalog (in the current environment,
+          if one is set) by words in their names, descriptions, glossary terms and
+          column names, best match first. Each result has the names to pass to data_catalog_table_context,
+          its description and where that came from (written in Artie, or the warehouse's
+          own comment), owner, certification, and 30-day query count. Prefer certified
+          tables and avoid deprecated ones. Use this before writing SQL against a
+          warehouse. When available is false, the company's catalog isn't set up yet,
+          so use data_catalog_search instead.
+  /data-catalog/tables/context:
+    get:
+      description: Returns a table's columns, descriptions, owner, certification,
+        top queries and often-joined tables from the company's last catalog sync.
+        Returns 404 when the catalog has no such table, and 409 when a sync replaced
+        the catalog while it was read, which a retry fixes. A company without a synced
+        catalog gets available false and a message, not an error.
+      operationId: data_catalog_table_context
+      parameters:
+      - description: The table's connectorUUID from data_catalog_table_search.
+        in: query
+        name: connectorUUID
+        required: true
+        schema:
+          description: The table's connectorUUID from data_catalog_table_search.
+          format: uuid
+          type: string
+      - description: Empty when the table has no database.
+        in: query
+        name: database
+        schema:
+          description: Empty when the table has no database.
+          type: string
+      - description: Empty when the table has no schema.
+        in: query
+        name: schema
+        schema:
+          description: Empty when the table has no schema.
+          type: string
+      - description: The table name. A name in another case matches when only one
+          table has it.
+        in: query
+        name: table
+        required: true
+        schema:
+          description: The table name. A name in another case matches when only one
+            table has it.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouterDataCatalogTableContextResponse'
+          description: OK
+        "400":
+          description: Bad Request
+        "404":
+          description: Not Found
+        "409":
+          description: Conflict
+        "500":
+          description: Internal Server Error
+      summary: Get a table's context from the data catalog
+      tags:
+      - Data catalog
+      x-artie-mcp:
+        destructiveHint: false
+        exposure: exposed
+        idempotentHint: true
+        inputSensitivity: none
+        openWorldHint: false
+        operationId: data_catalog_table_context
+        outputSensitivity: none
+        readOnlyHint: true
+        requiredScopes:
+        - data_catalog:read
+        retrySemantics: safe
+        title: Get a table's context from the data catalog
+        triggerDescription: 'Returns what you need to write correct SQL against one
+          table from data_catalog_table_search: its columns with types, primary keys,
+          descriptions, PII flags and how each is protected, its owner and certification,
+          its most run queries, and the tables queries often join it to with the ON
+          clause they used. Each description says whether someone wrote it in Artie
+          or it''s the warehouse''s own comment, so treat warehouse comments as unreviewed.
+          Lists are capped at 200 columns, 5 queries and 10 joins. When columnCount
+          says columns were cut, connector_fetch_table_detail lists them all. When
+          available is false, use connector_fetch_table_detail for the columns instead.'
+  /data-catalog/tables/impact:
+    get:
+      description: Returns the tables downstream of a table in the company's last
+        catalog sync, nearest first, with their owners. Returns 404 when the catalog
+        has no such table. A company without a synced catalog gets available false
+        and a message, not an error.
+      operationId: data_catalog_table_impact
+      parameters:
+      - description: The table's connectorUUID from data_catalog_table_search.
+        in: query
+        name: connectorUUID
+        required: true
+        schema:
+          description: The table's connectorUUID from data_catalog_table_search.
+          format: uuid
+          type: string
+      - description: Empty when the table has no database.
+        in: query
+        name: database
+        schema:
+          description: Empty when the table has no database.
+          type: string
+      - description: Empty when the table has no schema.
+        in: query
+        name: schema
+        schema:
+          description: Empty when the table has no schema.
+          type: string
+      - description: The table name. A name in another case matches when only one
+          table has it.
+        in: query
+        name: table
+        required: true
+        schema:
+          description: The table name. A name in another case matches when only one
+            table has it.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouterDataCatalogTableImpactResponse'
+          description: OK
+        "400":
+          description: Bad Request
+        "404":
+          description: Not Found
+        "500":
+          description: Internal Server Error
+      summary: Get what a table change can break
+      tags:
+      - Data catalog
+      x-artie-mcp:
+        destructiveHint: false
+        exposure: exposed
+        idempotentHint: true
+        inputSensitivity: none
+        openWorldHint: false
+        operationId: data_catalog_table_impact
+        outputSensitivity: none
+        readOnlyHint: true
+        requiredScopes:
+        - data_catalog:read
+        retrySemantics: safe
+        title: Get what a table change can break
+        triggerDescription: Returns the tables built from one table from data_catalog_table_search,
+          directly or through others, by Artie pipelines, dbt, or other warehouse
+          queries, nearest first, with each table's owner and certification, plus
+          every downstream owner's email. Use it before changing or dropping a table
+          or one of its columns, to see what breaks and who to tell. Lineage is table
+          level, so a column change lists every table downstream of its table. Lineage
+          comes from Artie's pipelines and the warehouse's query history, so a table
+          built outside both doesn't show. The list is capped at 50 tables, and downstreamCount
+          says when it was cut. When available is false, the company's catalog isn't
+          set up yet, so lineage isn't known.
+  /data-catalog/tables/schema-history:
+    get:
+      description: Returns a table's column changes from the company's catalog syncs,
+        newest first. Returns 404 when the catalog has no such table, and 409 when
+        a sync replaced the catalog while it was read, which a retry fixes. A company
+        without a synced catalog gets available false and a message, not an error.
+      operationId: data_catalog_table_schema_history
+      parameters:
+      - description: The table's connectorUUID from data_catalog_table_search.
+        in: query
+        name: connectorUUID
+        required: true
+        schema:
+          description: The table's connectorUUID from data_catalog_table_search.
+          format: uuid
+          type: string
+      - description: Empty when the table has no database.
+        in: query
+        name: database
+        schema:
+          description: Empty when the table has no database.
+          type: string
+      - description: Empty when the table has no schema.
+        in: query
+        name: schema
+        schema:
+          description: Empty when the table has no schema.
+          type: string
+      - description: The table name. A name in another case matches when only one
+          table has it.
+        in: query
+        name: table
+        required: true
+        schema:
+          description: The table name. A name in another case matches when only one
+            table has it.
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouterDataCatalogTableSchemaHistoryResponse'
+          description: OK
+        "400":
+          description: Bad Request
+        "404":
+          description: Not Found
+        "409":
+          description: Conflict
+        "500":
+          description: Internal Server Error
+      summary: Get a table's schema history
+      tags:
+      - Data catalog
+      x-artie-mcp:
+        destructiveHint: false
+        exposure: exposed
+        idempotentHint: true
+        inputSensitivity: none
+        openWorldHint: false
+        operationId: data_catalog_table_schema_history
+        outputSensitivity: none
+        readOnlyHint: true
+        requiredScopes:
+        - data_catalog:read
+        retrySemantics: safe
+        title: Get a table's schema history
+        triggerDescription: 'Returns the column changes Artie''s daily catalog sync
+          found on one table from data_catalog_table_search, newest first: when it
+          was created, and columns added, dropped or changed type. Use it when a query
+          broke or a column looks new, to see what changed and when. It keeps the
+          20 most recent changes, and knows nothing before the table''s first sync.
+          When available is false, the company''s catalog isn''t set up yet, so the
+          history isn''t known.'
   /encryption-keys:
     get:
       description: Lists all encryption keys for the authenticated company.
@@ -7234,6 +7598,7 @@ components:
       - s3
       - smb_share
       - snowflake
+      - velodb
       type: string
     EnumsEncryptionKeyType:
       enum:
@@ -7529,7 +7894,7 @@ components:
             lowercase, as every column name is written. To change it, pause the pipeline
             and rename the column in the destination tables before resuming: Artie
             doesn''t rename columns in tables it already created. Not supported for
-            ClickHouse.'
+            ClickHouse or VeloDB.'
           type:
           - "null"
           - string
@@ -7599,6 +7964,12 @@ components:
         castAllColumnsToString:
           description: 'MongoDB and DocumentDB sources only: write every column, including
             the primary key, as a string. __artie_* columns keep their types.'
+          type:
+          - "null"
+          - boolean
+        claimCheck:
+          description: 'Artie Cloud AWS data planes only: store rows too large for
+            Kafka, up to 50 MiB, in S3 instead of skipping them.'
           type:
           - "null"
           - boolean
@@ -8016,7 +8387,8 @@ components:
         skipNoOpUpdates:
           description: 'Postgres sources only: skip update events whose before and
             after rows are identical after column filters. Requires REPLICA IDENTITY
-            FULL.'
+            FULL. On a shared source reader, set it on the source reader''s table
+            instead.'
           type:
           - "null"
           - boolean
@@ -8512,6 +8884,57 @@ components:
       - modifiedAt
       - unreadable
       type: object
+    PayloadsDataCatalogColumn:
+      properties:
+        dataType:
+          description: Empty when the type isn't known yet, as for a column only pipeline
+            config names.
+          type: string
+        description:
+          $ref: '#/components/schemas/PayloadsDataCatalogDescription'
+        name:
+          type: string
+        pii:
+          description: Set when the column's name or type suggests personal data,
+            unless someone in Artie marked it not personal.
+          enum:
+          - email
+          - name
+          - ip_address
+          - credential
+          type: string
+        primaryKey:
+          type: boolean
+        protection:
+          $ref: '#/components/schemas/PayloadsDataCatalogColumnProtection'
+        queries30d:
+          type: integer
+      required:
+      - name
+      - dataType
+      - protection
+      type: object
+    PayloadsDataCatalogColumnProtection:
+      description: 'How the column''s values are stored in this table, from the hash,
+        encrypt and exclude settings of the Artie pipelines writing it. hashed, encrypted
+        or excluded: a pipeline hashes, encrypts or no longer writes it, but if several
+        source tables write this table, only some may, and the rest write it as the
+        source has it. An excluded column''s values are from before it was excluded,
+        and it shows only until the next sync drops the column from the catalog. plain:
+        no setting Artie could read names it, so treat it as stored as the source
+        has it, except JSONB columns a table encrypts as a whole, which aren''t detected.
+        unknown: Artie doesn''t write this table now (a source, dbt model, other warehouse
+        table, or a paused Artie table with no setting naming the column), so don''t
+        say it''s protected or not. It''s the settings now, so rows written before
+        a setting changed may differ, and it covers only this table: the source keeps
+        its own values.'
+      enum:
+      - hashed
+      - encrypted
+      - excluded
+      - plain
+      - unknown
+      type: string
     PayloadsDataCatalogDatabase:
       properties:
         name:
@@ -8519,6 +8942,156 @@ components:
           type: string
       required:
       - name
+      type: object
+    PayloadsDataCatalogDbt:
+      properties:
+        lastBuiltAt:
+          format: date-time
+          type: string
+        materialization:
+          enum:
+          - table
+          - view
+          - incremental
+          type: string
+      required:
+      - materialization
+      - lastBuiltAt
+      type: object
+    PayloadsDataCatalogDescription:
+      properties:
+        at:
+          description: When it was written in Artie.
+          format: date-time
+          type:
+          - "null"
+          - string
+        by:
+          description: The email of who wrote it in Artie.
+          type: string
+        source:
+          $ref: '#/components/schemas/PayloadsDataCatalogDescriptionSource'
+          description: 'artie: someone wrote it in Artie''s catalog. warehouse_comment:
+            the warehouse''s own comment, which nobody in Artie reviewed.'
+        text:
+          type: string
+      required:
+      - text
+      - source
+      type: object
+    PayloadsDataCatalogDescriptionSource:
+      enum:
+      - artie
+      - warehouse_comment
+      type: string
+    PayloadsDataCatalogDownstreamTable:
+      properties:
+        certification:
+          description: 'certified: someone vouched for the table. deprecated: don''t
+            build on it.'
+          enum:
+          - none
+          - certified
+          - deprecated
+          type: string
+        certifiedBy:
+          description: The email of who certified or deprecated it.
+          type: string
+        connectorType:
+          description: The connector's type, such as snowflake or postgresql, which
+            sets the SQL dialect.
+          type: string
+        connectorUUID:
+          description: The connector the table is in.
+          format: uuid
+          type: string
+        database:
+          description: Empty when the table has no database, as in MySQL sources.
+          type: string
+        depth:
+          description: 1 for a table built straight from the given table, 2 for one
+            built from those, and so on. Tables outside the caller's environment count
+            toward it but aren't listed.
+          type: integer
+        description:
+          $ref: '#/components/schemas/PayloadsDataCatalogDescription'
+        kind:
+          description: 'source_table: in a database Artie reads. destination_table:
+            written by an Artie pipeline. dbt_model: built by dbt. warehouse_table:
+            another warehouse table.'
+          enum:
+          - source_table
+          - destination_table
+          - dbt_model
+          - warehouse_table
+          type: string
+        owner:
+          description: The owner's email.
+          type: string
+        queries30d:
+          description: Queries in the 30 days before the warehouse's query history
+            was last read.
+          type: integer
+        schema:
+          description: Empty when the table has no schema.
+          type: string
+        table:
+          description: The table name, in the case the connector stores it.
+          type: string
+        via:
+          description: 'What moves data into it from the tables one step closer: artie_pipeline,
+            dbt, or query for another query the warehouse ran.'
+          items:
+            type: string
+          type: array
+      required:
+      - connectorUUID
+      - database
+      - schema
+      - table
+      - kind
+      - connectorType
+      - certification
+      - queries30d
+      - depth
+      - via
+      type: object
+    PayloadsDataCatalogImpact:
+      properties:
+        downstream:
+          description: Tables built from the given table, directly or through others,
+            nearest first, up to 50.
+          items:
+            $ref: '#/components/schemas/PayloadsDataCatalogDownstreamTable'
+          type: array
+        downstreamCount:
+          description: How many downstream tables there are. More than the tables
+            listed when the list was cut at 50.
+          type: integer
+        owners:
+          description: The emails of every downstream table's owner, including tables
+            cut from the list, so they can be told before a change.
+          items:
+            type: string
+          type: array
+      required:
+      - downstream
+      - downstreamCount
+      - owners
+      type: object
+    PayloadsDataCatalogJoin:
+      properties:
+        condition:
+          description: The ON clause queries used, like orders.customer_id = customers.id.
+          type: string
+        queries30d:
+          type: integer
+        table:
+          $ref: '#/components/schemas/PayloadsDataCatalogTableRef'
+      required:
+      - table
+      - condition
+      - queries30d
       type: object
     PayloadsDataCatalogMatch:
       properties:
@@ -8552,6 +9125,78 @@ components:
           $ref: '#/components/schemas/PayloadsDataCatalogTable'
           description: Set when the hit is a table.
       type: object
+    PayloadsDataCatalogPIIColumn:
+      properties:
+        category:
+          enum:
+          - email
+          - name
+          - ip_address
+          - credential
+          type: string
+        certification:
+          description: A deprecated table still stores its data.
+          enum:
+          - none
+          - certified
+          - deprecated
+          type: string
+        column:
+          type: string
+        dataType:
+          type: string
+        keptRaw:
+          description: Someone in Artie confirmed it's personal data and chose to
+            keep it unhashed.
+          type: boolean
+        kind:
+          description: As in data_catalog_table_search.
+          enum:
+          - source_table
+          - destination_table
+          - dbt_model
+          - warehouse_table
+          type: string
+        protection:
+          $ref: '#/components/schemas/PayloadsDataCatalogColumnProtection'
+        queries30d:
+          type: integer
+        rule:
+          description: The rule that flagged the column, like Matched the *EMAIL*
+            rule. Rules read names and types, not values, so the flag is a guess unless
+            keptRaw is true.
+          type: string
+        table:
+          $ref: '#/components/schemas/PayloadsDataCatalogTableRef'
+      required:
+      - table
+      - kind
+      - certification
+      - column
+      - dataType
+      - category
+      - rule
+      - protection
+      type: object
+    PayloadsDataCatalogQuery:
+      properties:
+        at:
+          description: When it last ran.
+          format: date-time
+          type: string
+        runs30d:
+          type: integer
+        sql:
+          description: Literals are replaced with ?. Cut at about 2 KB, ending in
+            ...
+          type: string
+        user:
+          type: string
+      required:
+      - sql
+      - runs30d
+      - at
+      type: object
     PayloadsDataCatalogSchema:
       properties:
         databaseName:
@@ -8563,6 +9208,39 @@ components:
       required:
       - name
       - databaseName
+      type: object
+    PayloadsDataCatalogSchemaChange:
+      properties:
+        at:
+          description: When the sync that found the change ran.
+          format: date-time
+          type: string
+        column:
+          type: string
+        columnCount:
+          description: How many columns a created table had, set only for created.
+          type:
+          - "null"
+          - integer
+        dataType:
+          description: The added or dropped column's type.
+          type: string
+        from:
+          description: The type a column changed from.
+          type: string
+        kind:
+          enum:
+          - created
+          - add_column
+          - drop_column
+          - change_type
+          type: string
+        to:
+          description: The type a column changed to.
+          type: string
+      required:
+      - at
+      - kind
       type: object
     PayloadsDataCatalogSearchRequest:
       properties:
@@ -8586,6 +9264,216 @@ components:
       - name
       - schemaName
       - databaseName
+      type: object
+    PayloadsDataCatalogTableContext:
+      properties:
+        certification:
+          description: 'certified: someone vouched for the table. deprecated: don''t
+            build on it.'
+          enum:
+          - none
+          - certified
+          - deprecated
+          type: string
+        certifiedBy:
+          description: The email of who certified or deprecated it.
+          type: string
+        columnCount:
+          description: How many columns the table has. More than the columns listed
+            when the list was cut at 200.
+          type: integer
+        columns:
+          items:
+            $ref: '#/components/schemas/PayloadsDataCatalogColumn'
+          type: array
+        connectorType:
+          description: The connector's type, such as snowflake or postgresql, which
+            sets the SQL dialect.
+          type: string
+        connectorUUID:
+          description: The connector the table is in.
+          format: uuid
+          type: string
+        database:
+          description: Empty when the table has no database, as in MySQL sources.
+          type: string
+        dbt:
+          $ref: '#/components/schemas/PayloadsDataCatalogDbt'
+          description: Set when dbt builds the table.
+        description:
+          $ref: '#/components/schemas/PayloadsDataCatalogDescription'
+        kind:
+          description: 'source_table: in a database Artie reads. destination_table:
+            written by an Artie pipeline. dbt_model: built by dbt. warehouse_table:
+            another warehouse table.'
+          enum:
+          - source_table
+          - destination_table
+          - dbt_model
+          - warehouse_table
+          type: string
+        oftenJoinedWith:
+          description: Tables queries joined this one to, most joined first, up to
+            10.
+          items:
+            $ref: '#/components/schemas/PayloadsDataCatalogJoin'
+          type: array
+        owner:
+          description: The owner's email.
+          type: string
+        queries30d:
+          description: Queries in the 30 days before the warehouse's query history
+            was last read.
+          type: integer
+        rowCount:
+          type:
+          - "null"
+          - integer
+        schema:
+          description: Empty when the table has no schema.
+          type: string
+        schemaWarning:
+          description: A column was dropped or changed type, other than to a longer
+            text type, in the 7 days before the sync.
+          type: boolean
+        table:
+          description: The table name, in the case the connector stores it.
+          type: string
+        terms:
+          description: Glossary terms people tagged the table with.
+          items:
+            type: string
+          type: array
+        topQueries:
+          description: The table's most run queries, up to 5.
+          items:
+            $ref: '#/components/schemas/PayloadsDataCatalogQuery'
+          type: array
+        topUsers:
+          description: The warehouse users who queried the table most, up to 5.
+          items:
+            $ref: '#/components/schemas/PayloadsDataCatalogTopUser'
+          type: array
+        usageCounted:
+          description: Which usage the warehouse's query history counted. With none,
+            zero queries means unknown, not unused. With tables, column counts are
+            unknown.
+          enum:
+          - none
+          - tables
+          - columns
+          type: string
+        writtenByArtie:
+          description: An Artie pipeline writes the table, keeping it in step with
+            its source.
+          type: boolean
+      required:
+      - connectorUUID
+      - database
+      - schema
+      - table
+      - kind
+      - connectorType
+      - certification
+      - queries30d
+      - writtenByArtie
+      - usageCounted
+      - columns
+      - columnCount
+      - topQueries
+      - oftenJoinedWith
+      - topUsers
+      type: object
+    PayloadsDataCatalogTableRef:
+      properties:
+        connectorUUID:
+          description: The connector the table is in.
+          format: uuid
+          type: string
+        database:
+          description: Empty when the table has no database, as in MySQL sources.
+          type: string
+        schema:
+          description: Empty when the table has no schema.
+          type: string
+        table:
+          description: The table name, in the case the connector stores it.
+          type: string
+      required:
+      - connectorUUID
+      - database
+      - schema
+      - table
+      type: object
+    PayloadsDataCatalogTableSummary:
+      properties:
+        certification:
+          description: 'certified: someone vouched for the table. deprecated: don''t
+            build on it.'
+          enum:
+          - none
+          - certified
+          - deprecated
+          type: string
+        certifiedBy:
+          description: The email of who certified or deprecated it.
+          type: string
+        connectorType:
+          description: The connector's type, such as snowflake or postgresql, which
+            sets the SQL dialect.
+          type: string
+        connectorUUID:
+          description: The connector the table is in.
+          format: uuid
+          type: string
+        database:
+          description: Empty when the table has no database, as in MySQL sources.
+          type: string
+        description:
+          $ref: '#/components/schemas/PayloadsDataCatalogDescription'
+        kind:
+          description: 'source_table: in a database Artie reads. destination_table:
+            written by an Artie pipeline. dbt_model: built by dbt. warehouse_table:
+            another warehouse table.'
+          enum:
+          - source_table
+          - destination_table
+          - dbt_model
+          - warehouse_table
+          type: string
+        owner:
+          description: The owner's email.
+          type: string
+        queries30d:
+          description: Queries in the 30 days before the warehouse's query history
+            was last read.
+          type: integer
+        schema:
+          description: Empty when the table has no schema.
+          type: string
+        table:
+          description: The table name, in the case the connector stores it.
+          type: string
+      required:
+      - connectorUUID
+      - database
+      - schema
+      - table
+      - kind
+      - connectorType
+      - certification
+      - queries30d
+      type: object
+    PayloadsDataCatalogTopUser:
+      properties:
+        name:
+          description: The warehouse user.
+          type: string
+        queries30d:
+          type: integer
+      required:
+      - name
+      - queries30d
       type: object
     PayloadsDatabaseListItem:
       properties:
@@ -10230,7 +11118,7 @@ components:
             of __artie_updated_at. Always lowercase, as every column name is written.
             To change it, pause the pipeline and rename the column in the destination
             tables before resuming: Artie doesn''t rename columns in tables it already
-            created. Not supported for ClickHouse.'
+            created. Not supported for ClickHouse or VeloDB.'
           type: string
         autoEnableHistoryForNewTables:
           description: When true, new source tables are added with history mode on;
@@ -10278,6 +11166,10 @@ components:
         castAllColumnsToString:
           description: 'MongoDB and DocumentDB sources only: write every column, including
             the primary key, as a string. __artie_* columns keep their types.'
+          type: boolean
+        claimCheck:
+          description: 'Artie Cloud AWS data planes only: store rows too large for
+            Kafka, up to 50 MiB, in S3 instead of skipping them.'
           type: boolean
         databricksAutoLiquidClustering:
           description: 'Databricks only: turn on automatic liquid clustering for every
@@ -11296,6 +12188,14 @@ components:
           type:
           - "null"
           - boolean
+        enableTableMapCheck:
+          description: 'MySQL only: check each binlog rows event''s column count against
+            the reader''s schema history. When they differ, the reader rebuilds the
+            table''s history from the server if the server''s definition matches the
+            event, and otherwise stops the pipeline.'
+          type:
+          - "null"
+          - boolean
         maxConnIdleTimeSeconds:
           description: 'Postgres only: close pooled connections idle this many seconds,
             up to 86400. 0 uses the driver default.'
@@ -11461,6 +12361,13 @@ components:
           description: The table's schema. For MongoDB in deploymentScopedMode, its
             database.
           type: string
+        skipNoOpUpdates:
+          description: 'PostgreSQL sources only: skip update events whose before and
+            after rows are identical after this table''s column filters, for every
+            pipeline on this source reader. Requires REPLICA IDENTITY FULL.'
+          type:
+          - "null"
+          - boolean
         unifyAcrossDatabases:
           description: Merge this table across databases, when the source reader's
             unifyAcrossDatabases setting is on. Only PlanetScale checks it per table.
@@ -11825,7 +12732,8 @@ components:
         skipNoOpUpdates:
           description: 'Postgres sources only: skip update events whose before and
             after rows are identical after column filters. Requires REPLICA IDENTITY
-            FULL.'
+            FULL. On a shared source reader, set it on the source reader''s table
+            instead.'
           type: boolean
         softPartitioning:
           $ref: '#/components/schemas/PayloadsSoftPartitioning'
@@ -13044,6 +13952,11 @@ components:
       required:
       - slotName
       type: object
+    RouterConnectorEntryPoint:
+      enum:
+      - pipelines
+      - catalog
+      type: string
     RouterConnectorFetchPostgresPublicationsRequest:
       properties:
         connector:
@@ -13110,7 +14023,8 @@ components:
           $ref: '#/components/schemas/RouterConnectorConnectionRole'
           description: Whether the connector is being set up as a source or a destination.
             Only labels the connection-test event; the test itself is the same. Omit
-            if unknown.
+            if unknown. A type that can only be a source, or only a destination, gets
+            that role.
         dataPlaneName:
           description: The data plane to connect from. Empty uses the company's default
             data plane.
@@ -13128,6 +14042,11 @@ components:
           type:
           - "null"
           - string
+        entryPoint:
+          $ref: '#/components/schemas/RouterConnectorEntryPoint'
+          description: 'For the dashboard: where the connector form was opened, the
+            data catalog or pipelines. Only labels the connection-test event. Defaults
+            to pipelines.'
         environmentUUID:
           description: 'On create only: the environment for the new connector. Required
             for company-wide API keys and MCP grants; ignored for environment-bound
@@ -13501,6 +14420,131 @@ components:
       required:
       - username
       - accessProfile
+      type: object
+    RouterDataCatalogPIIColumnsResponse:
+      properties:
+        available:
+          description: False when the company's catalog isn't set up yet. message
+            then says what to use instead.
+          type: boolean
+        columns:
+          description: Flagged columns, most queried first.
+          items:
+            $ref: '#/components/schemas/PayloadsDataCatalogPIIColumn'
+          type: array
+        message:
+          type: string
+        syncedAt:
+          description: When the catalog was last built. It's rebuilt daily, so it
+            can be a day behind the warehouse.
+          format: date-time
+          type:
+          - "null"
+          - string
+        total:
+          description: How many columns are flagged. More than the columns listed
+            when the list was cut at limit.
+          type: integer
+      required:
+      - available
+      - columns
+      - total
+      type: object
+    RouterDataCatalogTableContextResponse:
+      properties:
+        available:
+          description: False when the company's catalog isn't set up yet. message
+            then says what to use instead.
+          type: boolean
+        message:
+          type: string
+        syncedAt:
+          description: When the catalog was last built. It's rebuilt daily, so it
+            can be a day behind the warehouse.
+          format: date-time
+          type:
+          - "null"
+          - string
+        table:
+          $ref: '#/components/schemas/PayloadsDataCatalogTableContext'
+          description: Missing when available is false.
+      required:
+      - available
+      type: object
+    RouterDataCatalogTableImpactResponse:
+      properties:
+        available:
+          description: False when the company's catalog isn't set up yet. message
+            then says what to use instead.
+          type: boolean
+        impact:
+          $ref: '#/components/schemas/PayloadsDataCatalogImpact'
+          description: Missing when available is false.
+        message:
+          type: string
+        syncedAt:
+          description: When the catalog was last built. It's rebuilt daily, so it
+            can be a day behind the warehouse.
+          format: date-time
+          type:
+          - "null"
+          - string
+      required:
+      - available
+      type: object
+    RouterDataCatalogTableSchemaHistoryResponse:
+      properties:
+        available:
+          description: False when the company's catalog isn't set up yet. message
+            then says what to use instead.
+          type: boolean
+        changes:
+          description: The table's column changes the daily sync found, newest first,
+            up to the 20 most recent. A change shows at the time of the sync that
+            found it, and a renamed column shows as one dropped and one added.
+          items:
+            $ref: '#/components/schemas/PayloadsDataCatalogSchemaChange'
+          type: array
+        message:
+          type: string
+        syncedAt:
+          description: When the catalog was last built. It's rebuilt daily, so it
+            can be a day behind the warehouse.
+          format: date-time
+          type:
+          - "null"
+          - string
+      required:
+      - available
+      - changes
+      type: object
+    RouterDataCatalogTableSearchResponse:
+      properties:
+        available:
+          description: False when the company's catalog isn't set up yet. message
+            then says what to use instead.
+          type: boolean
+        message:
+          type: string
+        syncedAt:
+          description: When the catalog was last built. It's rebuilt daily, so it
+            can be a day behind the warehouse.
+          format: date-time
+          type:
+          - "null"
+          - string
+        tables:
+          items:
+            $ref: '#/components/schemas/PayloadsDataCatalogTableSummary'
+          type: array
+        total:
+          description: How many tables matched. More than the tables listed when the
+            list was cut at limit.
+          type: integer
+      required:
+      - available
+      - tables
+      - total
       type: object
     RouterIncreaseKafkaTopicPartitionsRequest:
       properties:
