@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   description: External API endpoints for Artie
   title: Artie API
-  version: v1.0.278
+  version: v1.0.283
 servers:
 - url: https://api.artie.com
 paths:
@@ -2314,7 +2314,8 @@ paths:
       description: Saves a Managed Kafka cluster with status deploying and starts
         deploying it. An account on a public or disposable email domain, or an API
         key it made, gets a 403, unless an app setting allows them. A company not
-        yet paying Artie needs a card on file first, or gets a 402. Company admins
+        yet paying Artie needs a card on file first, or gets a 402; after too many
+        card checks in 10 minutes it gets a 429, and nothing is created. Company admins
         only.
       operationId: kafka_cluster_create
       requestBody:
@@ -2340,6 +2341,8 @@ paths:
           description: Not Found
         "424":
           description: Failed Dependency
+        "429":
+          description: Too Many Requests
         "500":
           description: Internal Server Error
       summary: Create a Managed Kafka cluster
@@ -8358,6 +8361,15 @@ components:
           type:
           - array
           - "null"
+        rangeOnSingleColumnIndex:
+          description: 'Postgres sources only, and only used when the table''s range
+            backfill is on: a table without a single-column primary key is split on
+            its partition key when that has a single-column index, otherwise on a
+            column with a unique single-column index, instead of on the first column
+            of its key.'
+          type:
+          - "null"
+          - boolean
         rangeSettings:
           $ref: '#/components/schemas/PayloadsRangeSettings'
           description: Range backfill settings for this table; omitted uses the source
@@ -9788,6 +9800,12 @@ components:
           items:
             $ref: '#/components/schemas/PayloadsTable'
           type: array
+        transferWorkers:
+          description: The number of Transfer workers Artie set for this pipeline.
+            Tables are spread across them by table UUID. Not set when tables are packed
+            into workers automatically.
+          minimum: 0
+          type: integer
         uuid:
           description: The pipeline's UUID.
           format: uuid
@@ -10254,8 +10272,8 @@ components:
           description: Whether Artie grows the brokers' disks before they fill.
           type: boolean
         maxGiB:
-          description: The most disk per broker, in GiB, a grow goes to. Null is no
-            limit.
+          description: The most disk per broker, in GiB, a grow goes to. When on,
+            at least the size of each broker's disk. Null is no limit.
           minimum: 1
           type:
           - "null"
@@ -11666,6 +11684,12 @@ components:
             them the backfill fails. Tables that can't be read by ROWID (index-organized,
             row movement, a standby, ...) are still paged by key.
           type: boolean
+        maxParallelism:
+          description: How many ROWID ranges are read at once, each in its own session
+            on the source, up to the company's backfill parallelism limit; 0 reads
+            one at a time.
+          minimum: 0
+          type: integer
       type: object
     PayloadsS3CSVParser:
       properties:
@@ -12715,6 +12739,13 @@ components:
           type:
           - array
           - "null"
+        rangeOnSingleColumnIndex:
+          description: 'Postgres sources only, and only used when the table''s range
+            backfill is on: a table without a single-column primary key is split on
+            its partition key when that has a single-column index, otherwise on a
+            column with a unique single-column index, instead of on the first column
+            of its key.'
+          type: boolean
         rangeSettings:
           $ref: '#/components/schemas/PayloadsRangeSettings'
           description: Range backfill settings for this table; omitted uses the source
