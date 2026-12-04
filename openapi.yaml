@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   description: External API endpoints for Artie
   title: Artie API
-  version: v1.0.278
+  version: v1.0.280
 servers:
 - url: https://api.artie.com
 paths:
@@ -2314,7 +2314,8 @@ paths:
       description: Saves a Managed Kafka cluster with status deploying and starts
         deploying it. An account on a public or disposable email domain, or an API
         key it made, gets a 403, unless an app setting allows them. A company not
-        yet paying Artie needs a card on file first, or gets a 402. Company admins
+        yet paying Artie needs a card on file first, or gets a 402; after too many
+        card checks in 10 minutes it gets a 429, and nothing is created. Company admins
         only.
       operationId: kafka_cluster_create
       requestBody:
@@ -2340,6 +2341,8 @@ paths:
           description: Not Found
         "424":
           description: Failed Dependency
+        "429":
+          description: Too Many Requests
         "500":
           description: Internal Server Error
       summary: Create a Managed Kafka cluster
@@ -10254,8 +10257,8 @@ components:
           description: Whether Artie grows the brokers' disks before they fill.
           type: boolean
         maxGiB:
-          description: The most disk per broker, in GiB, a grow goes to. Null is no
-            limit.
+          description: The most disk per broker, in GiB, a grow goes to. When on,
+            at least the size of each broker's disk. Null is no limit.
           minimum: 1
           type:
           - "null"
