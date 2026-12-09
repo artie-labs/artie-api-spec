@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   description: External API endpoints for Artie
   title: Artie API
-  version: v1.0.288
+  version: v1.0.290
 servers:
 - url: https://api.artie.com
 paths:
@@ -12383,9 +12383,10 @@ components:
             under.'
           type: string
         icebergFormatVersion:
-          description: 'Iceberg only: the format new tables are created with on REST
-            catalogs with the native engine; empty means v2. Tables can''t be downgraded
-            from v3.'
+          description: 'Iceberg only: the format new tables are created with on the
+            native engine; empty means v2. v3 needs a catalog type on the destination.
+            The API never defaults it to v3; the dashboard picks v3 for new drafts
+            on a catalog that allows it. Tables can''t be downgraded from v3.'
           enum:
           - v2
           - v3
