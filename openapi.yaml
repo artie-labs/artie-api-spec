@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   description: External API endpoints for Artie
   title: Artie API
-  version: v1.0.281
+  version: v1.0.288
 servers:
 - url: https://api.artie.com
 paths:
@@ -1584,52 +1584,6 @@ paths:
           covers only the listed table: hashing a warehouse copy leaves the source
           as it was. The list is capped at limit, and total says when it was cut.
           When available is false, the company''s catalog isn''t set up yet.'
-  /data-catalog/search:
-    post:
-      description: Searches across the company's data catalog using full-text search.
-      operationId: data_catalog_search
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/PayloadsDataCatalogSearchRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ListResponseBodyDataCatalogMatch'
-          description: OK
-        "400":
-          description: Bad Request
-        "500":
-          description: Internal Server Error
-      summary: Search the data catalog
-      tags:
-      - Data catalog
-      x-artie-mcp:
-        destructiveHint: false
-        exposure: exposed
-        idempotentHint: true
-        inputSensitivity: none
-        openWorldHint: false
-        operationId: data_catalog_search
-        outputSensitivity: none
-        readOnlyHint: true
-        requiredScopes:
-        - data_catalog:read
-        retrySemantics: safe
-        title: Search the data catalog
-        triggerDescription: Searches the metadata Artie has ingested from the company's
-          connectors (in the current environment, if one is set). Returns matches
-          grouped by connector and then by kind, each with the connectorUUID, a score,
-          and the database, schema, or table it found (names only, no rows or columns).
-          Results are capped at about 10 connectors and 10 matches of each kind per
-          connector, so a missing table may simply have been cut off; narrow the query.
-          The catalog can lag the source; for a live list of a connector's tables
-          use connector_fetch_tables. For a table's descriptions, owners and usage,
-          use data_catalog_table_search.
   /data-catalog/tables:
     get:
       description: Returns the tables in the company's last catalog sync that match
@@ -1692,7 +1646,7 @@ paths:
           own comment), owner, certification, and 30-day query count. Prefer certified
           tables and avoid deprecated ones. Use this before writing SQL against a
           warehouse. When available is false, the company's catalog isn't set up yet,
-          so use data_catalog_search instead.
+          so use connector_fetch_tables instead.
   /data-catalog/tables/context:
     get:
       description: Returns a table's columns, descriptions, owner, certification,
@@ -5799,8 +5753,8 @@ paths:
   /pipelines/{uuid}/error-logs:
     get:
       description: Returns recent error logs for the specified pipeline (message,
-        errorDetail, table/schema, timestamps). MCP clients pass the pipeline uuid
-        only.
+        errorDetail, table/schema, timestamps), newest first, defaulting to 100 logs
+        (up to 500 via limit).
       operationId: pipeline_error_logs
       parameters:
       - description: The UUID of the pipeline, as returned by its list or create endpoint.
@@ -5811,6 +5765,17 @@ paths:
           description: The UUID of the pipeline, as returned by its list or create
             endpoint.
           type: string
+      - description: Maximum number of error logs to return, from 1 to 500. Defaults
+          to 100.
+        in: query
+        name: limit
+        schema:
+          default: 100
+          description: Maximum number of error logs to return, from 1 to 500. Defaults
+            to 100.
+          maximum: 500
+          minimum: 1
+          type: integer
       responses:
         "200":
           content:
@@ -5818,6 +5783,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/ListResponseBodyPipelineErrorLog'
           description: OK
+        "400":
+          description: Bad Request
         "404":
           description: Not Found
         "500":
@@ -5839,10 +5806,10 @@ paths:
         retrySemantics: safe
         title: List pipeline error logs
         triggerDescription: Returns recent error logs for a saved pipeline (message,
-          errorDetail, table/schema, timestamps). Pass the pipeline uuid from pipeline_list.
-          Use when the user asks why a pipeline failed or is unhealthy. This is not
-          lag (pipeline_usage), per-table status (pipeline_detail), or replication
-          slot size.
+          errorDetail, table/schema, timestamps), newest first (default 100, max 500
+          via limit). Pass the pipeline uuid from pipeline_list. Use when the user
+          asks why a pipeline failed or is unhealthy. This is not lag (pipeline_usage),
+          per-table status (pipeline_detail), or replication slot size.
   /pipelines/{uuid}/start:
     post:
       description: 'Starts or resumes a pipeline. Fails if the pipeline has no destination,
@@ -7723,16 +7690,6 @@ components:
       required:
       - items
       type: object
-    ListResponseBodyDataCatalogMatch:
-      properties:
-        items:
-          description: The results, empty when there are none.
-          items:
-            $ref: '#/components/schemas/PayloadsDataCatalogMatch'
-          type: array
-      required:
-      - items
-      type: object
     ListResponseBodyEncryptionKey:
       properties:
         items:
@@ -8016,7 +7973,8 @@ components:
           - boolean
         dropDeletedColumns:
           description: When true, columns dropped in the source are dropped in the
-            destination too. History tables never drop columns.
+            destination too. History tables never drop columns. Not supported for
+            S3, GCS, Delta Lake, Redis, Kafka or Kinesis destinations.
           type:
           - "null"
           - boolean
@@ -8587,6 +8545,11 @@ components:
         error:
           description: Why the backfill failed, sent with the failed stage.
           type: string
+        resumedRows:
+          description: Rows already loaded when the backfill resumed from a saved
+            position, sent with snapshotting. Absent for a fresh start.
+          format: int64
+          type: integer
         rowsWritten:
           description: Rows the reader reported with the stage, such as on done.
           format: int64
@@ -8946,14 +8909,6 @@ components:
       - plain
       - unknown
       type: string
-    PayloadsDataCatalogDatabase:
-      properties:
-        name:
-          description: The database name.
-          type: string
-      required:
-      - name
-      type: object
     PayloadsDataCatalogDbt:
       properties:
         lastBuiltAt:
@@ -9079,6 +9034,13 @@ components:
           description: How many downstream tables there are. More than the tables
             listed when the list was cut at 50.
           type: integer
+        missingPermissions:
+          description: Warehouse permissions Artie's role lacked during the last sync,
+            on the given table's connector or any downstream table's, which may leave
+            downstream lineage incomplete.
+          items:
+            $ref: '#/components/schemas/PayloadsDataCatalogMissingPermission'
+          type: array
         owners:
           description: The emails of every downstream table's owner, including tables
             cut from the list, so they can be told before a change.
@@ -9104,37 +9066,27 @@ components:
       - condition
       - queries30d
       type: object
-    PayloadsDataCatalogMatch:
+    PayloadsDataCatalogMissingPermission:
       properties:
-        connectorUUID:
-          description: The source connector the object belongs to, usable as {uuid}
-            in the connector_fetch_* tools.
-          format: uuid
+        grantSql:
+          description: SQL an administrator can run to grant the permission. It switches
+            to ACCOUNTADMIN first, since granting SNOWFLAKE database roles needs it.
+            <your_artie_role> is a placeholder for the role set on the Snowflake connector,
+            so replace it before running.
           type: string
-        object:
-          $ref: '#/components/schemas/PayloadsDataCatalogMatchedObject'
-          description: The matched database, schema or table; exactly one of its fields
-            is set.
-        score:
-          description: Search relevance score; higher is a better match.
-          format: double
-          type: number
+        impact:
+          description: What catalog data is incomplete or missing without this permission.
+          type: string
+        permission:
+          description: Identifier of the missing warehouse permission.
+          enum:
+          - snowflake_object_viewer
+          - snowflake_governance_viewer
+          type: string
       required:
-      - score
-      - connectorUUID
-      - object
-      type: object
-    PayloadsDataCatalogMatchedObject:
-      properties:
-        database:
-          $ref: '#/components/schemas/PayloadsDataCatalogDatabase'
-          description: Set when the hit is a database.
-        schema:
-          $ref: '#/components/schemas/PayloadsDataCatalogSchema'
-          description: Set when the hit is a schema.
-        table:
-          $ref: '#/components/schemas/PayloadsDataCatalogTable'
-          description: Set when the hit is a table.
+      - permission
+      - impact
+      - grantSql
       type: object
     PayloadsDataCatalogPIIColumn:
       properties:
@@ -9208,18 +9160,6 @@ components:
       - runs30d
       - at
       type: object
-    PayloadsDataCatalogSchema:
-      properties:
-        databaseName:
-          description: The database the schema is in.
-          type: string
-        name:
-          description: The schema name.
-          type: string
-      required:
-      - name
-      - databaseName
-      type: object
     PayloadsDataCatalogSchemaChange:
       properties:
         at:
@@ -9252,29 +9192,6 @@ components:
       required:
       - at
       - kind
-      type: object
-    PayloadsDataCatalogSearchRequest:
-      properties:
-        query:
-          description: Text to match against database, schema and table names. Matches
-            substrings case-insensitively and tolerates typos. At most 100 characters.
-          type: string
-      type: object
-    PayloadsDataCatalogTable:
-      properties:
-        databaseName:
-          description: The database the table is in.
-          type: string
-        name:
-          description: The table name.
-          type: string
-        schemaName:
-          description: The schema the table is in.
-          type: string
-      required:
-      - name
-      - schemaName
-      - databaseName
       type: object
     PayloadsDataCatalogTableContext:
       properties:
@@ -9323,6 +9240,12 @@ components:
           - dbt_model
           - warehouse_table
           type: string
+        missingPermissions:
+          description: Warehouse permissions Artie's role lacked during the last sync,
+            explaining incomplete discovery, usage, or lineage and how to grant them.
+          items:
+            $ref: '#/components/schemas/PayloadsDataCatalogMissingPermission'
+          type: array
         oftenJoinedWith:
           description: Tables queries joined this one to, most joined first, up to
             10.
@@ -9800,6 +9723,12 @@ components:
           items:
             $ref: '#/components/schemas/PayloadsTable'
           type: array
+        transferWorkers:
+          description: The number of Transfer workers Artie set for this pipeline.
+            Tables are spread across them by table UUID. Not set when tables are packed
+            into workers automatically.
+          minimum: 0
+          type: integer
         uuid:
           description: The pipeline's UUID.
           format: uuid
@@ -11678,6 +11607,12 @@ components:
             them the backfill fails. Tables that can't be read by ROWID (index-organized,
             row movement, a standby, ...) are still paged by key.
           type: boolean
+        maxParallelism:
+          description: How many ROWID ranges are read at once, each in its own session
+            on the source, up to the company's backfill parallelism limit; 0 reads
+            one at a time.
+          minimum: 0
+          type: integer
       type: object
     PayloadsS3CSVParser:
       properties:
@@ -12269,6 +12204,15 @@ components:
         publishViaPartitionRoot:
           description: 'Postgres only: create the publication with publish_via_partition_root,
             so changes to partitions are published as the parent table.'
+          type:
+          - "null"
+          - boolean
+        replicateTruncates:
+          description: 'Postgres only: a TRUNCATE of a streamed table empties its
+            destination table. On the Kafka queue, every record of a table then goes
+            to one partition. Tables unified across schemas, single partitions of
+            a partitioned table, and soft delete, history and append-only modes skip
+            truncates.'
           type:
           - "null"
           - boolean
