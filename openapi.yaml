@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   description: External API endpoints for Artie
   title: Artie API
-  version: v1.0.293
+  version: v1.0.294
 servers:
 - url: https://api.artie.com
 paths:
@@ -13594,8 +13594,27 @@ components:
             type: string
           properties:
             properties:
+              database:
+                description: Destination database of the first table that failed to
+                  flush, when the error is about tables (scrubbed).
+                type: string
               error:
                 description: Full error string (scrubbed).
+                type: string
+              failed_tables:
+                description: The tables that failed to flush, first failure first
+                  and at most 50, each with its destination `schema`, `table` and
+                  its own `error`, cut to 2 KiB (scrubbed).
+                items:
+                  type: object
+                type: array
+              schema:
+                description: Destination schema of the first table that failed to
+                  flush, when the error is about tables (scrubbed).
+                type: string
+              table:
+                description: Destination table of the first table that failed to flush,
+                  when the error is about tables (scrubbed).
                 type: string
               topic:
                 description: Kafka topic the failure is scoped to, when the error
@@ -13621,7 +13640,16 @@ components:
         - name: Production Postgres → Snowflake
           uuid: 22222222-2222-2222-2222-222222222222
         properties:
-          error: 'failed to flush: context deadline exceeded'
+          database: analytics
+          error: 'Failed to flush table: failed to merge for "public.orders": context
+            deadline exceeded'
+          failed_tables:
+          - error: 'Failed to flush table: failed to merge for "public.orders": context
+              deadline exceeded'
+            schema: public
+            table: orders
+          schema: public
+          table: orders
           topic: dbserver1.public.orders
         severity: error
         source: postgresql
