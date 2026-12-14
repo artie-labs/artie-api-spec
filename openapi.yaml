@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   description: External API endpoints for Artie
   title: Artie API
-  version: v1.0.294
+  version: v1.0.295
 servers:
 - url: https://api.artie.com
 paths:
@@ -12406,6 +12406,10 @@ components:
         icebergTargetFileSizeMB:
           description: 'Iceberg only: target Parquet file size in MB (write.target-file-size-bytes).'
           type: integer
+        omitSchemaPrefix:
+          description: 'S3 only: name tables without their schema prefix (orders,
+            not sales_orders); the schema is already in each table''s path.'
+          type: boolean
         schema:
           description: Destination schema for every table when useSameSchemaAsSource
             is false.
@@ -12418,6 +12422,9 @@ components:
           description: 'S3, GCS and Delta Lake only: separator between the parts of
             a table''s name in object paths; defaults to /.'
           type: string
+        uppercaseTableNames:
+          description: 'S3 only: uppercase table names (ORDERS, not orders).'
+          type: boolean
         useSameSchemaAsSource:
           description: When true, each table goes to a destination schema named after
             its source schema, with schemaNamePrefix; otherwise every table goes to
