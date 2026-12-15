@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   description: External API endpoints for Artie
   title: Artie API
-  version: v1.0.296
+  version: v1.0.297
 servers:
 - url: https://api.artie.com
 paths:
@@ -12070,7 +12070,9 @@ components:
           description: 'Shared source readers on Artie Cloud AWS data planes only:
             store rows too large for Kafka, up to 50 MiB, in S3 instead of skipping
             them, for every pipeline on the reader. Turning it on redeploys the reader
-            together with its pipelines; it takes effect once that finishes (see claimCheckApplied).'
+            together with its pipelines; it takes effect once that finishes (see claimCheckApplied).
+            Left out when creating a shared reader, it''s turned on when the data
+            plane''s claim-check bucket is ready; send false to keep it off.'
           type:
           - "null"
           - boolean
