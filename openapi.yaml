@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   description: External API endpoints for Artie
   title: Artie API
-  version: v1.0.296
+  version: v1.0.299
 servers:
 - url: https://api.artie.com
 paths:
@@ -5538,8 +5538,9 @@ paths:
   /pipelines/{uuid}/automatic-schema-changes:
     post:
       description: Enqueues automatic schema changes for one eligible pipeline. Set
-        forceRefresh to bypass the two-hour cooldown for this execution. The request
-        is accepted before reconciliation completes.
+        forceRefresh to bypass the two-hour cooldown for this execution. If a run
+        is already queued or running, a forced request returns 409. Retry after that
+        run finishes. The request is accepted before reconciliation completes.
       operationId: pipeline_trigger_automatic_schema_changes
       parameters:
       - description: The UUID of the pipeline, as returned by its list or create endpoint.
@@ -5591,7 +5592,9 @@ paths:
           the user first. Runs at most once every two hours per pipeline unless forceRefresh
           is true. Returns 202 once queued, not when the DDL finishes, and 409 if
           the pipeline isn''t running, is locked, or the company hasn''t enabled automatic
-          schema changes. For every eligible pipeline at once, use company_trigger_automatic_schema_changes.'
+          schema changes. A forced request also returns 409 if a run is already queued
+          or running. Retry after it finishes. For every eligible pipeline at once,
+          use company_trigger_automatic_schema_changes.'
   /pipelines/{uuid}/backfill:
     post:
       description: 'Triggers a backfill for the given tables in the pipeline and redeploys
@@ -11983,6 +11986,14 @@ components:
         isValid:
           description: Whether the source reader and its connector pass validation.
           type: boolean
+        lastLogBackupPickedUpAt:
+          description: The latest reported time this SQL Server reader started reading
+            a new log backup. Omitted when the latest pickup time is unknown.
+          format: date-time
+          readOnly: true
+          type:
+          - "null"
+          - string
         name:
           description: The source reader's display name.
           type: string
@@ -12070,7 +12081,9 @@ components:
           description: 'Shared source readers on Artie Cloud AWS data planes only:
             store rows too large for Kafka, up to 50 MiB, in S3 instead of skipping
             them, for every pipeline on the reader. Turning it on redeploys the reader
-            together with its pipelines; it takes effect once that finishes (see claimCheckApplied).'
+            together with its pipelines; it takes effect once that finishes (see claimCheckApplied).
+            Left out when creating a shared reader, it''s turned on when the data
+            plane''s claim-check bucket is ready; send false to keep it off.'
           type:
           - "null"
           - boolean
