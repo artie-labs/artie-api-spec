@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   description: External API endpoints for Artie
   title: Artie API
-  version: v1.0.296
+  version: v1.0.305
 servers:
 - url: https://api.artie.com
 paths:
@@ -1513,6 +1513,64 @@ paths:
         retrySemantics: safe
         title: Fetch tables for an unsaved connector
         triggerDescription: Use when you need to fetch tables for an unsaved connector.
+  /data-catalog/openlineage:
+    get:
+      description: Returns up to 50 OpenLineage 1.0.5 COMPLETE events for a destination,
+        one per visible source and destination table pair mapped by Artie. These describe
+        the catalog snapshot, not individual writes. Failed connector listings and
+        the catalog table limit can leave out mappings. Do not treat missing mappings
+        as deletions. Advance offset by the number returned until you reach total.
+        Restart if syncedAt changes. Snowflake output datasets use snowflake://<account>
+        namespaces when the connector has a valid account identifier or URL; other
+        datasets use artie://<connector type>/<connector UUID>. Before the first sync,
+        available is false.
+      operationId: data_catalog_openlineage
+      parameters:
+      - description: Destination connector UUID.
+        in: query
+        name: destinationUUID
+        required: true
+        schema:
+          description: Destination connector UUID.
+          format: uuid
+          type: string
+      - description: Number of events to skip. Defaults to 0.
+        in: query
+        name: offset
+        schema:
+          description: Number of events to skip. Defaults to 0.
+          minimum: 0
+          type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouterDataCatalogOpenLineageResponse'
+          description: OK
+        "400":
+          description: Bad Request
+        "500":
+          description: Internal Server Error
+      summary: Export OpenLineage events
+      tags:
+      - Data catalog
+      x-artie-mcp:
+        destructiveHint: false
+        exclusionReason: Bulk export for lineage consumers, not an interactive lookup.
+        exposure: excluded
+        idempotentHint: true
+        inputSensitivity: none
+        openWorldHint: false
+        operationId: data_catalog_openlineage
+        outputSensitivity: none
+        readOnlyHint: true
+        remediation: Use data_catalog_table_impact to inspect one table.
+        requiredScopes:
+        - data_catalog:read
+        retrySemantics: safe
+        title: Export OpenLineage events
+        triggerDescription: Export Artie pipeline mappings from the last catalog sync.
   /data-catalog/pii-columns:
     get:
       description: Returns the columns in the company's last catalog sync that a rule
@@ -5538,8 +5596,9 @@ paths:
   /pipelines/{uuid}/automatic-schema-changes:
     post:
       description: Enqueues automatic schema changes for one eligible pipeline. Set
-        forceRefresh to bypass the two-hour cooldown for this execution. The request
-        is accepted before reconciliation completes.
+        forceRefresh to bypass the two-hour cooldown for this execution. If a run
+        is already queued or running, a forced request returns 409. Retry after that
+        run finishes. The request is accepted before reconciliation completes.
       operationId: pipeline_trigger_automatic_schema_changes
       parameters:
       - description: The UUID of the pipeline, as returned by its list or create endpoint.
@@ -5591,7 +5650,9 @@ paths:
           the user first. Runs at most once every two hours per pipeline unless forceRefresh
           is true. Returns 202 once queued, not when the DDL finishes, and 409 if
           the pipeline isn''t running, is locked, or the company hasn''t enabled automatic
-          schema changes. For every eligible pipeline at once, use company_trigger_automatic_schema_changes.'
+          schema changes. A forced request also returns 409 if a run is already queued
+          or running. Retry after it finishes. For every eligible pipeline at once,
+          use company_trigger_automatic_schema_changes.'
   /pipelines/{uuid}/backfill:
     post:
       description: 'Triggers a backfill for the given tables in the pipeline and redeploys
@@ -7527,6 +7588,7 @@ components:
     EnumsBackfillStage:
       enum:
       - queued
+      - deployed
       - snapshotting
       - copying
       - merging
@@ -7638,6 +7700,7 @@ components:
       enum:
       - azure_blob
       - smb_share
+      - s3
       type: string
     EnumsPipelineStatus:
       enum:
@@ -7928,8 +7991,9 @@ components:
           - "null"
           - boolean
         claimCheck:
-          description: 'Artie Cloud AWS data planes only: store rows too large for
-            Kafka, up to 50 MiB, in S3 instead of skipping them.'
+          description: 'AWS data planes only (BYOC ones need an AWS role Artie can
+            assume): store rows too large for Kafka, up to 50 MiB, in S3 instead of
+            skipping them.'
           type:
           - "null"
           - boolean
@@ -8665,6 +8729,21 @@ components:
       - uuid
       - name
       - salt
+      type: object
+    PayloadsColumnLineageFacet:
+      properties:
+        _producer:
+          type: string
+        _schemaURL:
+          type: string
+        fields:
+          additionalProperties:
+            $ref: '#/components/schemas/PayloadsLineageField'
+          type: object
+      required:
+      - _producer
+      - _schemaURL
+      - fields
       type: object
     PayloadsCompactionConfig:
       properties:
@@ -10371,11 +10450,19 @@ components:
           description: The topic the message is in.
           type: string
         value:
-          description: The message value, base64-encoded. Null for a tombstone.
+          description: The message value, base64-encoded. Null for a tombstone. A
+            raw record, one with an artie header, is rendered as JSON unless valueDecodeError
+            is set.
           format: base64
           type:
           - string
           - "null"
+        valueDecodeError:
+          description: Why a raw record's value couldn't be rendered as JSON, in which
+            case value is the record as written. Null otherwise.
+          type:
+          - "null"
+          - string
       required:
       - topic
       - partition
@@ -10987,6 +11074,54 @@ components:
       - sourceType
       - hasUndeployedChanges
       type: object
+    PayloadsLineageField:
+      properties:
+        inputFields:
+          items:
+            $ref: '#/components/schemas/PayloadsLineageInputField'
+          type: array
+      required:
+      - inputFields
+      type: object
+    PayloadsLineageIdentity:
+      properties:
+        name:
+          type: string
+        namespace:
+          type: string
+      required:
+      - namespace
+      - name
+      type: object
+    PayloadsLineageInputField:
+      properties:
+        field:
+          type: string
+        name:
+          type: string
+        namespace:
+          type: string
+      required:
+      - namespace
+      - name
+      - field
+      type: object
+    PayloadsLineageOutput:
+      properties:
+        facets:
+          properties:
+            columnLineage:
+              $ref: '#/components/schemas/PayloadsColumnLineageFacet'
+          type: object
+        name:
+          type: string
+        namespace:
+          type: string
+      required:
+      - namespace
+      - name
+      - facets
+      type: object
     PayloadsManagedKafkaUser:
       properties:
         acls:
@@ -11025,6 +11160,45 @@ components:
           description: 'time or integer. Only BigQuery reads it: time also partitions
             the table by partitionBy, and integer only adds the column to the MERGE.'
           type: string
+      type: object
+    PayloadsOpenLineageEvent:
+      properties:
+        eventTime:
+          format: date-time
+          type: string
+        eventType:
+          type: string
+        inputs:
+          items:
+            $ref: '#/components/schemas/PayloadsLineageIdentity'
+          type: array
+        job:
+          $ref: '#/components/schemas/PayloadsLineageIdentity'
+        outputs:
+          items:
+            $ref: '#/components/schemas/PayloadsLineageOutput'
+          type: array
+        producer:
+          type: string
+        run:
+          properties:
+            runId:
+              format: uuid
+              type: string
+          required:
+          - runId
+          type: object
+        schemaURL:
+          type: string
+      required:
+      - eventType
+      - eventTime
+      - producer
+      - schemaURL
+      - run
+      - job
+      - inputs
+      - outputs
       type: object
     PayloadsPartitionRangeSettings:
       properties:
@@ -11104,8 +11278,9 @@ components:
             the primary key, as a string. __artie_* columns keep their types.'
           type: boolean
         claimCheck:
-          description: 'Artie Cloud AWS data planes only: store rows too large for
-            Kafka, up to 50 MiB, in S3 instead of skipping them.'
+          description: 'AWS data planes only (BYOC ones need an AWS role Artie can
+            assume): store rows too large for Kafka, up to 50 MiB, in S3 instead of
+            skipping them.'
           type: boolean
         databricksAutoLiquidClustering:
           description: 'Databricks only: turn on automatic liquid clustering for every
@@ -11939,9 +12114,9 @@ components:
             sources.
           type: string
         archiveConnectorUUID:
-          description: 'SQL Server trn_log_backup only: the SMB share connector holding
-            the log backups, when settings.archiveLocationType is smb_share. Sending
-            archiveLocationType without it clears it.'
+          description: 'SQL Server trn_log_backup only: the SMB share or S3 connector
+            to read the log backups with, when settings.archiveLocationType is smb_share
+            or s3. Sending archiveLocationType without it clears it.'
           format: uuid
           type:
           - "null"
@@ -11983,6 +12158,14 @@ components:
         isValid:
           description: Whether the source reader and its connector pass validation.
           type: boolean
+        lastLogBackupPickedUpAt:
+          description: The latest reported time this SQL Server reader started reading
+            a new log backup. Omitted when the latest pickup time is unknown.
+          format: date-time
+          readOnly: true
+          type:
+          - "null"
+          - string
         name:
           description: The source reader's display name.
           type: string
@@ -12033,8 +12216,8 @@ components:
           - string
         archiveLogPath:
           description: 'SQL Server trn_log_backup only: the folder holding the transaction
-            log backups, such as an Azure blob folder URL. An SMB share''s path is
-            on its connector instead.'
+            log backups, such as an Azure blob folder URL or an S3 folder (s3://bucket/folder).
+            An SMB share''s path is on its connector instead.'
           type:
           - "null"
           - string
@@ -12067,10 +12250,13 @@ components:
             Snowflake and ClickHouse sources ignore it, since their backfills always
             read in primary key order.
         claimCheck:
-          description: 'Shared source readers on Artie Cloud AWS data planes only:
-            store rows too large for Kafka, up to 50 MiB, in S3 instead of skipping
-            them, for every pipeline on the reader. Turning it on redeploys the reader
-            together with its pipelines; it takes effect once that finishes (see claimCheckApplied).'
+          description: 'Shared source readers on AWS data planes only (BYOC ones need
+            an AWS role Artie can assume): store rows too large for Kafka, up to 50
+            MiB, in S3 instead of skipping them, for every pipeline on the reader.
+            Turning it on redeploys the reader together with its pipelines; it takes
+            effect once that finishes (see claimCheckApplied). Left out when creating
+            a shared reader, it''s turned on when the data plane''s claim-check bucket
+            is ready, except on BYOC data planes; send false to keep it off.'
           type:
           - "null"
           - boolean
@@ -12196,12 +12382,6 @@ components:
           type:
           - "null"
           - string
-        oneTopicPerSchema:
-          description: 'Oracle only: send every table in a schema to a single Kafka
-            topic.'
-          type:
-          - "null"
-          - boolean
         publicationAutoCreateMode:
           description: 'Postgres only: empty lets Artie create the publication FOR
             ALL TABLES if it''s missing; filtered means Artie won''t create it, so
@@ -14330,6 +14510,36 @@ components:
           maximum: 30
           minimum: 3
           type: integer
+        diskIOPS:
+          description: Provisioned IOPS per broker. Defaults to 3000.
+          maximum: 80000
+          minimum: 3000
+          type:
+          - "null"
+          - integer
+        diskThroughputMiBps:
+          description: Provisioned MiB/s per broker. Defaults to 125.
+          maximum: 2000
+          minimum: 125
+          type:
+          - "null"
+          - integer
+        diskType:
+          description: Broker disk preference. Auto selects the cheaper available
+            type, preferring gp3 on ties.
+          enum:
+          - auto
+          - gp3
+          - gp3a
+          type: string
+        expectedUtilization:
+          description: Expected average percent of each broker disk used, including
+            replicas. Defaults to 100. Spend limits always assume full disks.
+          maximum: 100
+          minimum: 0
+          type:
+          - "null"
+          - number
         instanceType:
           $ref: '#/components/schemas/PayloadsKafkaInstanceType'
           default: r8g.large
@@ -14432,6 +14642,33 @@ components:
       required:
       - username
       - accessProfile
+      type: object
+    RouterDataCatalogOpenLineageResponse:
+      properties:
+        available:
+          description: False when the company's catalog isn't set up yet. message
+            then says what to use instead.
+          type: boolean
+        events:
+          items:
+            $ref: '#/components/schemas/PayloadsOpenLineageEvent'
+          type: array
+        message:
+          type: string
+        syncedAt:
+          description: When the catalog was last built. It's rebuilt daily, so it
+            can be a day behind the warehouse.
+          format: date-time
+          type:
+          - "null"
+          - string
+        total:
+          description: Number of events across all pages.
+          type: integer
+      required:
+      - available
+      - events
+      - total
       type: object
     RouterDataCatalogPIIColumnsResponse:
       properties:
@@ -14607,11 +14844,21 @@ components:
       type: object
     RouterKafkaClusterEstimate:
       properties:
+        diskType:
+          description: Selected broker disk type.
+          enum:
+          - gp3
+          - gp3a
+          type: string
         egressRates:
           description: The region's outbound transfer prices, not in the total.
           items:
             $ref: '#/components/schemas/RouterKafkaClusterEstimateEgressRate'
           type: array
+        expectedUtilization:
+          description: Percent of broker capacity assumed in this estimate.
+          format: double
+          type: number
         feeRate:
           description: Artie's fee on compute, e.g. 0.25.
           format: double
@@ -14619,6 +14866,16 @@ components:
         feeUSD:
           description: Artie's fee, in whole dollars a month.
           type: integer
+        gp3MonthlyUSD:
+          description: Monthly gp3 cost across broker disks, including performance.
+          format: double
+          type: number
+        gp3aMonthlyUSD:
+          description: Monthly gp3a cost across broker disks, including performance,
+            when regional prices are available.
+          type:
+          - "null"
+          - number
         lineItems:
           description: The cost lines, which add up to totalUSD less feeUSD.
           items:
@@ -14638,6 +14895,9 @@ components:
           description: The monthly total in whole dollars, fee included.
           type: integer
       required:
+      - diskType
+      - gp3MonthlyUSD
+      - expectedUtilization
       - region
       - lineItems
       - feeRate
@@ -14740,6 +15000,36 @@ components:
           maximum: 30
           minimum: 3
           type: integer
+        diskIOPS:
+          description: Provisioned IOPS per broker. Defaults to 3000.
+          maximum: 80000
+          minimum: 3000
+          type:
+          - "null"
+          - integer
+        diskThroughputMiBps:
+          description: Provisioned MiB/s per broker. Defaults to 125.
+          maximum: 2000
+          minimum: 125
+          type:
+          - "null"
+          - integer
+        diskType:
+          description: Broker disk preference. Auto selects the cheaper available
+            type, preferring gp3 on ties.
+          enum:
+          - auto
+          - gp3
+          - gp3a
+          type: string
+        expectedUtilization:
+          description: Expected average percent of each broker disk used, including
+            replicas. Defaults to 100. Spend limits always assume full disks.
+          maximum: 100
+          minimum: 0
+          type:
+          - "null"
+          - number
         instanceType:
           $ref: '#/components/schemas/PayloadsKafkaInstanceType'
           description: The instance type each broker runs on.
