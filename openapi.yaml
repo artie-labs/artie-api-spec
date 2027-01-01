@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   description: External API endpoints for Artie
   title: Artie API
-  version: v1.0.308
+  version: v1.0.309
 servers:
 - url: https://api.artie.com
 paths:
@@ -12348,6 +12348,15 @@ components:
             the reader''s schema history. When they differ, the reader rebuilds the
             table''s history from the server if the server''s definition matches the
             event, and otherwise stops the pipeline.'
+          type:
+          - "null"
+          - boolean
+        logMinerReadLOBs:
+          description: 'Oracle LogMiner only, with Reader v0.1.797 or later (older
+            ones ignore it): read LOB and XML values that aren''t stored in their
+            row from the table as of the change''s commit. Without FLASHBACK on the
+            table, or enough undo, the current values are sent instead. Values missed
+            while it was off need a backfill.'
           type:
           - "null"
           - boolean
